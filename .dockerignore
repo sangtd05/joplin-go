@@ -1,6 +1,6 @@
 .git
 .github
-joplin-server
+/joplin-server
 *.log
 README.md
 SECURITY.md
