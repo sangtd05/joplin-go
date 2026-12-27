@@ -2,9 +2,10 @@ package model
 
 import (
 	"database/sql"
+	"strings"
+
 	"joplin-go/internal/apperr"
 	"joplin-go/internal/store"
-	"strings"
 )
 
 type RecordChangeOptions struct {
@@ -248,4 +249,50 @@ func (s *Service) DeltaChanges(db store.Querier, userID, cursor string, limit in
 
 func isLockChange(name string) bool {
 	return strings.HasPrefix(name, "locks/")
+}
+
+func (s *Service) CompressOldChanges(db store.Querier, cutOffTime int64) (int64, error) {
+	const batchLimit = 1000
+	doneItems := map[string]bool{}
+	var totalDeleted int64
+
+	for {
+		rows, err := db.Query(`SELECT item_id, MAX(created_time) FROM changes_2 WHERE type = ? AND created_time < ? GROUP BY item_id HAVING COUNT(DISTINCT created_time) > 1 ORDER BY COUNT(*) DESC LIMIT ?`, ChangeTypeUpdate, cutOffTime, batchLimit)
+		if err != nil {
+			return totalDeleted, err
+		}
+		type itemMax struct {
+			itemID     string
+			maxCreated int64
+		}
+		var batch []itemMax
+		for rows.Next() {
+			var m itemMax
+			if err := rows.Scan(&m.itemID, &m.maxCreated); err != nil {
+				rows.Close()
+				return totalDeleted, err
+			}
+			batch = append(batch, m)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return totalDeleted, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, m := range batch {
+			if doneItems[m.itemID] {
+				continue
+			}
+			res, err := db.Exec(`DELETE FROM changes_2 WHERE type = ? AND created_time < ? AND created_time < ? AND item_id = ?`, ChangeTypeUpdate, cutOffTime, m.maxCreated, m.itemID)
+			if err != nil {
+				return totalDeleted, err
+			}
+			n, _ := res.RowsAffected()
+			totalDeleted += n
+			doneItems[m.itemID] = true
+		}
+	}
+	return totalDeleted, nil
 }

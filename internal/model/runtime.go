@@ -28,7 +28,10 @@ func (s *Service) BootstrapAdmin() error {
 	return nil
 }
 
+const defaultChangeTTL = 180 * 24 * time.Hour
+
 func (s *Service) BackgroundTasks() {
+	go s.maintainChanges()
 	ticker := time.NewTicker(30 * time.Second)
 	for range ticker.C {
 		if err := s.DeleteExpiredSessions(s.DB); err != nil {
@@ -37,5 +40,21 @@ func (s *Service) BackgroundTasks() {
 		if err := s.DeleteExpiredAuthCodes(s.DB); err != nil {
 			log.Printf("deleteExpiredAuthCodes: %v", err)
 		}
+	}
+}
+
+func (s *Service) maintainChanges() {
+	run := func() {
+		deleted, err := s.CompressOldChanges(s.DB, nowMs()-defaultChangeTTL.Milliseconds())
+		if err != nil {
+			log.Printf("compressOldChanges: %v", err)
+		} else if deleted > 0 {
+			log.Printf("compressOldChanges: deleted %d old changes", deleted)
+		}
+	}
+	run()
+	ticker := time.NewTicker(24 * time.Hour)
+	for range ticker.C {
+		run()
 	}
 }
