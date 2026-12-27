@@ -22,6 +22,7 @@ import (
 )
 
 var testServer *model.Service
+var testAPI *API
 var testHTTP *httptest.Server
 
 func TestMain(m *testing.M) {
@@ -58,7 +59,8 @@ func TestMain(m *testing.M) {
 	}
 	cfg.DSN = dsn
 	testServer = model.New(db, cfg)
-	testHTTP = httptest.NewServer(NewRouter(testServer))
+	testAPI = newAPI(testServer)
+	testHTTP = httptest.NewServer(testAPI.setupRoutes())
 	code := m.Run()
 	testHTTP.Close()
 	releaseLock()
@@ -72,6 +74,7 @@ func resetDB(t *testing.T) {
 			t.Fatalf("reset %s: %v", table, err)
 		}
 	}
+	testAPI.resetRateLimiters()
 }
 
 func createTestUser(t *testing.T, email string, isAdmin bool) (*model.User, *model.Session) {

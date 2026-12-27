@@ -93,7 +93,10 @@ authentication is delegated to OpenCloud:
 - Sessions are still Joplin session tokens (12 hour TTL). Password changes or disabling the user
   in OpenCloud take effect on the next login or session expiry.
 - Disable local admin bootstrap (`DEFAULT_ADMIN_PASSWORD` is ignored in opencloud mode).
-- Failed logins are rate limited per email (10 failures per 5 minutes) and per IP.
+- Rate limiters follow upstream: 10 login requests per minute per IP, 10 distinct failed
+  logins per hour per account (reset on success), 50 share invitations per hour per account
+  (also counted by `GET /api/users/:id/public_key`), 3 email changes per hour per account,
+  and 10 `login_with_code` requests per minute per IP plus 1000 invalid codes per hour globally.
 
 OpenCloud proxy (`config/opencloud/proxy.yaml`):
 
@@ -216,7 +219,10 @@ Behavior matched with upstream:
 - Passwords hashed with bcrypt; sessions with `X-API-AUTH` header
 - Share propagation is done synchronously when items or shares change (instead of the upstream background `updateSharedItems3` task)
 - Owner reassignment when an item is moved out of a share
-- Background cleanup of expired sessions and SSO auth codes
+- Background jobs: expired session and SSO auth code cleanup (30s), change log compression
+  (180 days), hourly `updateTotalSizes` (keeps `users.total_item_size` current for total size
+  quotas), daily `processOrphanedItems` (restores `user_items` for items whose owner exists,
+  deletes items whose owner is gone, including their storage blobs)
 
 ## Not implemented
 
@@ -226,4 +232,4 @@ Behavior matched with upstream:
 - Stripe/billing, subscriptions, plans
 - SAML, LDAP, TOTP MFA and recovery codes
 - Transcribe proxy, notifications, tasks, user deletion workflow, API clients
-- Rate limiters (login brute force, share invitations, email changes)
+- Rate limiters for signup, password reset and account brute force endpoints (not implemented endpoints)

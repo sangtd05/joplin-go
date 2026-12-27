@@ -32,6 +32,8 @@ const defaultChangeTTL = 180 * 24 * time.Hour
 
 func (s *Service) BackgroundTasks() {
 	go s.maintainChanges()
+	go s.maintainTotalSizes()
+	go s.maintainOrphans()
 	ticker := time.NewTicker(30 * time.Second)
 	for range ticker.C {
 		if err := s.DeleteExpiredSessions(s.DB); err != nil {
@@ -40,6 +42,37 @@ func (s *Service) BackgroundTasks() {
 		if err := s.DeleteExpiredAuthCodes(s.DB); err != nil {
 			log.Printf("deleteExpiredAuthCodes: %v", err)
 		}
+	}
+}
+
+func (s *Service) maintainTotalSizes() {
+	run := func() {
+		if err := s.UpdateTotalSizes(s.DB); err != nil {
+			log.Printf("updateTotalSizes: %v", err)
+		}
+	}
+	run()
+	ticker := time.NewTicker(time.Hour)
+	for range ticker.C {
+		run()
+	}
+}
+
+func (s *Service) maintainOrphans() {
+	run := func() {
+		deleted, restored, err := s.ProcessOrphanedItems(s.DB, orphanItemsBatchSize)
+		if err != nil {
+			log.Printf("processOrphanedItems: %v", err)
+			return
+		}
+		if deleted > 0 || restored > 0 {
+			log.Printf("processOrphanedItems: deleted %d, restored %d orphaned items", deleted, restored)
+		}
+	}
+	run()
+	ticker := time.NewTicker(24 * time.Hour)
+	for range ticker.C {
+		run()
 	}
 }
 

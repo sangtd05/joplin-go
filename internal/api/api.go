@@ -8,13 +8,16 @@ import (
 )
 
 type API struct {
-	S       *model.Service
-	limiter *loginLimiter
+	S        *model.Service
+	limiters *rateLimiters
+}
+
+func newAPI(s *model.Service) *API {
+	return &API{S: s, limiters: newRateLimiters()}
 }
 
 func NewRouter(s *model.Service) http.Handler {
-	a := &API{S: s, limiter: newLoginLimiter()}
-	return a.setupRoutes()
+	return newAPI(s).setupRoutes()
 }
 
 const errorIDAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"

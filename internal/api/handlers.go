@@ -26,19 +26,29 @@ func (a *API) handleCreateSession(c *Ctx) error {
 	if !a.S.Cfg.EmailLoginEnabled && !model.IsApplicationID(email) {
 		return apperr.Forbidden("Email and password sign-in is not supported on this server. Please sign in again using the browser.")
 	}
-	isApp := model.IsApplicationID(email)
-	if !isApp && !a.limiter.allow(c.ip, email) {
-		return apperr.New(429, "Too many login attempts. Please try again later.")
-	}
-	sess, err := a.S.Authenticate(a.S.DB, email, password)
-	if err != nil {
-		if !isApp && apperr.HTTPCode(err) == 403 {
-			a.limiter.fail(c.ip, email)
-		}
+	if err := a.limiters.loginIP.consume("ip:"+c.ip, "Too many login attempts", limitUnitSeconds); err != nil {
 		return err
 	}
-	if !isApp {
-		a.limiter.reset(email)
+	isApp := model.IsApplicationID(email)
+	var sess *model.Session
+	if isApp {
+		s, err := a.S.Authenticate(a.S.DB, email, password)
+		if err != nil {
+			return err
+		}
+		sess = s
+	} else {
+		err := a.limiters.loginAccount.run(email, password, func() error {
+			s, err := a.S.Authenticate(a.S.DB, email, password)
+			if err != nil {
+				return err
+			}
+			sess = s
+			return nil
+		})
+		if err != nil {
+			return err
+		}
 	}
 	platform, _ := c.fieldInt("platform")
 	appType, _ := c.fieldInt("type")
@@ -50,15 +60,24 @@ func (a *API) handleCreateSession(c *Ctx) error {
 }
 
 func (a *API) handleLoginWithCode(c *Ctx) error {
+	if err := a.limiters.loginCodeIP.consume("ip:"+c.ip, "Too many login attempts", limitUnitSeconds); err != nil {
+		return err
+	}
 	code := c.sub.ID
 	if code == "" {
 		return apperr.BadRequest("Bad Request")
+	}
+	if err := a.limiters.loginCodeFailures.check("all", "Too many invalid login codes", limitUnitMinutes); err != nil {
+		return err
 	}
 	sess, err := a.S.AuthCodeLogin(a.S.DB, code)
 	if err != nil {
 		return err
 	}
 	if sess == nil {
+		if cerr := a.limiters.loginCodeFailures.consume("all", "Too many invalid login codes", limitUnitMinutes); cerr != nil {
+			return cerr
+		}
 		return apperr.BadRequest("Bad Request")
 	}
 	return c.json(map[string]any{"id": sess.ID, "user_id": sess.UserID})
@@ -585,6 +604,9 @@ func (a *API) handleAddShareUser(c *Ctx) error {
 	if share.Type != model.ShareTypeFolder {
 		return apperr.BadRequest("Only a shared notebook can have recipients")
 	}
+	if err := a.limiters.shareInvites.consume(c.owner.ID, "Too many invitations", limitUnitMinutes); err != nil {
+		return err
+	}
 
 	user, err := a.S.LoadUserByEmail(a.S.DB, email)
 	if err != nil {
@@ -786,6 +808,9 @@ func (a *API) handleGetUserPublicKey(c *Ctx) error {
 	if err := c.requireOwner(); err != nil {
 		return err
 	}
+	if err := a.limiters.shareInvites.consume(c.owner.ID, "Too many invitations", limitUnitMinutes); err != nil {
+		return err
+	}
 	user, err := a.S.LoadUserByEmail(a.S.DB, c.sub.ID)
 	if err != nil {
 		return err
@@ -905,10 +930,20 @@ func (a *API) handlePatchUser(c *Ctx) error {
 		}
 	}
 
+	if pendingEmail != "" {
+		if err := a.limiters.emailChanges.check(user.ID, "Too many email changes", limitUnitMinutes); err != nil {
+			return err
+		}
+	}
 	if c.owner.IsAdmin == 0 && (passwordStr != "" || pendingEmail != "") {
 		currentPassword := c.fieldStr("current_password")
 		if currentPassword == "" || !model.CheckPassword(currentPassword, user.Password) {
 			return apperr.Unprocessable("The current password is incorrect")
+		}
+	}
+	if pendingEmail != "" {
+		if err := a.limiters.emailChanges.consume(user.ID, "Too many email changes", limitUnitMinutes); err != nil {
+			return err
 		}
 	}
 
