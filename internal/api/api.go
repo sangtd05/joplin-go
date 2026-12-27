@@ -8,11 +8,12 @@ import (
 )
 
 type API struct {
-	S *model.Service
+	S       *model.Service
+	limiter *loginLimiter
 }
 
 func NewRouter(s *model.Service) http.Handler {
-	a := &API{S: s}
+	a := &API{S: s, limiter: newLoginLimiter()}
 	return a.setupRoutes()
 }
 

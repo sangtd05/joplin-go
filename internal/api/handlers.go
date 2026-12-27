@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"joplin-go/internal/apperr"
 	"joplin-go/internal/model"
+	"net/url"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -24,9 +26,19 @@ func (a *API) handleCreateSession(c *Ctx) error {
 	if !a.S.Cfg.EmailLoginEnabled && !model.IsApplicationID(email) {
 		return apperr.Forbidden("Email and password sign-in is not supported on this server. Please sign in again using the browser.")
 	}
+	isApp := model.IsApplicationID(email)
+	if !isApp && !a.limiter.allow(c.ip, email) {
+		return apperr.New(429, "Too many login attempts. Please try again later.")
+	}
 	sess, err := a.S.Authenticate(a.S.DB, email, password)
 	if err != nil {
+		if !isApp && apperr.HTTPCode(err) == 403 {
+			a.limiter.fail(c.ip, email)
+		}
 		return err
+	}
+	if !isApp {
+		a.limiter.reset(email)
 	}
 	platform, _ := c.fieldInt("platform")
 	appType, _ := c.fieldInt("type")
@@ -122,7 +134,7 @@ func (a *API) handleGetItemContent(c *Ctx) error {
 	if item == nil {
 		return apperr.NotFound(fmt.Sprintf("Not found: %s", c.sub.ID))
 	}
-	full, err := model.LoadItemWithContentByID(a.S.DB, item.ID)
+	full, err := a.S.LoadItemWithContentByID(a.S.DB, item.ID)
 	if err != nil {
 		return err
 	}
@@ -1048,6 +1060,9 @@ func (a *API) handleDebug(c *Ctx) error {
 
 func (a *API) setupRoutes() *Router {
 	rt := &Router{routes: map[string]map[string]routeEntry{}, a: a}
+	if u, err := url.Parse(a.S.Cfg.BaseURL); err == nil {
+		rt.basePath = strings.TrimRight(u.Path, "/")
+	}
 	rm := map[string]func(c *Ctx) error{
 		"ping":             a.handlePing,
 		"sessions":         a.handleCreateSession,

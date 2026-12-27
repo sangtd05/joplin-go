@@ -293,7 +293,7 @@ func (s *Service) PublicPrivateKey(db store.Querier, userID string) (map[string]
 	if item == nil {
 		return nil, apperr.BadRequest("The account of this user is not correctly initialised (missing info.json)")
 	}
-	withContent, err := LoadItemWithContentByID(db, item.ID)
+	withContent, err := s.LoadItemWithContentByID(db, item.ID)
 	if err != nil {
 		return nil, err
 	}

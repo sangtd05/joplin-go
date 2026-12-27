@@ -24,8 +24,9 @@ type routeEntry struct {
 }
 
 type Router struct {
-	routes map[string]map[string]routeEntry
-	a      *API
+	routes   map[string]map[string]routeEntry
+	a        *API
+	basePath string
 }
 
 func (rt *Router) add(method, schema string, public bool, h func(c *Ctx) error) {
@@ -36,6 +37,14 @@ func (rt *Router) add(method, schema string, public bool, h func(c *Ctx) error) 
 }
 
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if rt.basePath != "" {
+		p := r.URL.Path
+		if p == rt.basePath {
+			r.URL.Path = "/"
+		} else if strings.HasPrefix(p, rt.basePath+"/") {
+			r.URL.Path = strings.TrimPrefix(p, rt.basePath)
+		}
+	}
 	rt.handle(w, r)
 }
 

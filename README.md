@@ -14,6 +14,7 @@ internal/config/          environment configuration
 internal/apperr/          API error type, HTTP helpers, error codes
 internal/store/           MySQL connection, embedded schema, transactions, Migrate
 internal/joplin/          Joplin item serialization/unserialization, link extraction
+internal/storage/         item content storage drivers: database, filesystem, S3
 internal/model/           domain logic: users, sessions, items, shares, changes, locks, kv
 internal/api/             sync REST API: router, handlers, request context
 internal/contentutil/     safe content headers for untrusted resources (MIME allowlist, CSP)
@@ -32,6 +33,8 @@ Environment variables:
 - `APP_BASE_URL` (default `http://localhost:<port>`)
 - `APP_NAME` (default `Joplin Server`)
 - `APP_ENV` (`prod` by default, `dev` enables `POST /api/debug` and root deletion)
+- `JOPLIN_DB` MySQL URL, same style as the other OpenCloud apps, for example
+  `mysql://ocrss:pass@ocrss-mysql-dev:3306/joplin`. Takes priority over the two options below.
 - `JOPLIN_DB_DSN` full MySQL DSN, for example
   `joplin:joplin@tcp(127.0.0.1:3306)/joplin?charset=utf8mb4&collation=utf8mb4_unicode_ci&multiStatements=true`
   If not set, the DSN is built from:
@@ -44,8 +47,78 @@ Environment variables:
   `admin@localhost` is created with this password on startup
 - `API_EMAIL_LOGIN_ENABLED` (default `true`)
 - `LOCAL_AUTH_ENABLED` (default `true`)
+- `STORAGE_DRIVER` item content storage driver (default empty = database). Format:
+  `Type=Database`, `Type=Filesystem;Path=/var/lib/joplin`, or
+  `Type=S3;Bucket=...;Region=...;AccessKeyId=...;SecretAccessKeyId=...;Endpoint=...`
+  (`Endpoint` is optional for AWS; set it for S3-compatible services such as Cloudflare R2:
+  `Endpoint=https://<account>.r2.cloudflarestorage.com;Region=auto`).
+- `JOPLIN_AUTH_MODE` `local` (default) or `opencloud` (verify passwords against OpenCloud instead of local password hashes)
+- `OPENCLOUD_URL` internal OpenCloud base URL used when `JOPLIN_AUTH_MODE=opencloud` (for example `http://opencloud:9200`)
+- `OPENCLOUD_TLS_INSECURE` (default `false`) skip TLS verification when checking credentials against HTTPS OpenCloud with a self-signed cert
+- `JOPLIN_ADMIN_EMAILS` comma separated usernames/emails that should get admin rights when auto-provisioned in opencloud mode
 
 The schema (`internal/store/schema.sql`) is embedded and created automatically at startup.
+
+## Content storage
+
+By default item content (note JSON and resource blobs) is stored in the MySQL `items.content`
+column. With `STORAGE_DRIVER` set to Filesystem or S3, new and updated items are written to the
+external driver instead, keyed by the internal item UUID; the database keeps only metadata
+(`content_storage_id = 2`, `content_size`, empty `content`). Existing rows with
+`content_storage_id = 1` stay readable from the database, so you can switch drivers without
+downtime. Deleted items are removed from the active external driver. There is no bulk
+migration tool for old database-stored content; re-upload items or leave them in the database
+until they are updated. When using S3, the bucket must already exist.
+
+## Running behind OpenCloud (delegated auth)
+
+Joplin sync clients only speak the Joplin Server protocol: they post credentials to
+`POST /api/sessions` and then send the returned `X-API-AUTH` session token. They cannot use
+OpenCloud browser sessions or HTTP Basic auth, so the proxy route must be unprotected and
+authentication is delegated to OpenCloud:
+
+- `JOPLIN_AUTH_MODE=opencloud` and `OPENCLOUD_URL` make the server verify the username/password
+  from `POST /api/sessions` against OpenCloud with a WebDAV `PROPFIND` request
+  (`/remote.php/dav/files/<username>/`, fallback `/webdav/`) using HTTP Basic auth. OpenCloud
+  must have `PROXY_ENABLE_BASIC_AUTH=true`.
+- On first successful login the matching Joplin user is created automatically (external account,
+  random local password, no local login) and mapped in `key_values` under `ocUser::<username>`.
+  Use the same identifier (username or email) that OpenCloud knows; different identifiers create
+  different Joplin users. Accounts listed in `JOPLIN_ADMIN_EMAILS` become admin.
+- Sessions are still Joplin session tokens (12 hour TTL). Password changes or disabling the user
+  in OpenCloud take effect on the next login or session expiry.
+- Disable local admin bootstrap (`DEFAULT_ADMIN_PASSWORD` is ignored in opencloud mode).
+- Failed logins are rate limited per email (10 failures per 5 minutes) and per IP.
+
+OpenCloud proxy (`config/opencloud/proxy.yaml`):
+
+```yaml
+      - endpoint: /joplin/
+        backend: http://joplin:22300
+        unprotected: true
+```
+
+Compose service (`docker-compose.yml`), on the `opencloud-net` network without published ports:
+
+```yaml
+  joplin:
+    image: ${JOPLIN_IMAGE:-ghcr.io/sangtd05/joplin-go:latest}
+    restart: unless-stopped
+    environment:
+      JOPLIN_DB: ${JOPLIN_DB}
+      STORAGE_DRIVER: ${JOPLIN_STORAGE_DRIVER:-}
+      JOPLIN_AUTH_MODE: opencloud
+      OPENCLOUD_URL: http://opencloud:9200
+      JOPLIN_ADMIN_EMAILS: ${JOPLIN_ADMIN_EMAILS:-}
+      APP_BASE_URL: ${OC_URL}/joplin
+    networks:
+      - opencloud-net
+```
+
+In Joplin, set sync target Joplin Server with URL `<OC_URL>/joplin` and the OpenCloud
+username/password. The server strips the `APP_BASE_URL` path prefix, so both proxied requests
+(with prefix) and stripped upstream requests work. Create the `joplin` database and grant the
+`ocrss` user rights on it before first start, like the other OpenCloud app databases.
 
 ## Run
 
@@ -95,7 +168,13 @@ Run:
 go test ./...
 ```
 
-Override the test database with `TEST_DSN` if needed.
+Override the test database with `TEST_DSN` if needed. The S3 driver test runs when
+`TEST_S3_ENDPOINT`, `TEST_S3_ACCESS_KEY`, `TEST_S3_SECRET_KEY` (and optionally `TEST_S3_REGION`,
+`TEST_S3_BUCKET`) are set, against any S3-compatible endpoint such as MinIO, Moto or R2:
+
+```sh
+TEST_S3_ENDPOINT=http://127.0.0.1:9000 TEST_S3_ACCESS_KEY=... TEST_S3_SECRET_KEY=... go test ./internal/storage -run TestS3Crud
+```
 
 ## Implemented
 

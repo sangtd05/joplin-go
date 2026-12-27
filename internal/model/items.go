@@ -3,11 +3,15 @@ package model
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
+	"strings"
+
 	"joplin-go/internal/apperr"
 	"joplin-go/internal/joplin"
+	"joplin-go/internal/storage"
 	"joplin-go/internal/store"
-	"strings"
 )
 
 type SaveFromRawItem struct {
@@ -40,7 +44,7 @@ func LoadItemByID(db store.Querier, id string) (*Item, error) {
 	return it, nil
 }
 
-func LoadItemWithContentByID(db store.Querier, id string) (*Item, error) {
+func (s *Service) LoadItemWithContentByID(db store.Querier, id string) (*Item, error) {
 	it, err := scanItemWithContent(db.QueryRow("SELECT "+itemColumnsWithContent+" FROM items WHERE id = ?", id))
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -48,7 +52,44 @@ func LoadItemWithContentByID(db store.Querier, id string) (*Item, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.hydrateItems([]*Item{it}); err != nil {
+		return nil, err
+	}
 	return it, nil
+}
+
+func (s *Service) hydrateItems(items []*Item) error {
+	if s.Storage == nil {
+		return nil
+	}
+	for _, it := range items {
+		if it == nil || len(it.Content) > 0 || it.ContentStorageID == storage.DatabaseStorageID || it.ContentSize == 0 {
+			continue
+		}
+		b, err := s.Storage.Read(it.ID)
+		if err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				it.Content = []byte{}
+				continue
+			}
+			return err
+		}
+		it.Content = b
+	}
+	return nil
+}
+
+func (s *Service) storeContent(item *Item) error {
+	if s.Storage == nil {
+		item.ContentStorageID = storage.DatabaseStorageID
+		return nil
+	}
+	if err := s.Storage.Write(item.ID, item.Content); err != nil {
+		return err
+	}
+	item.ContentStorageID = s.Storage.ID()
+	item.Content = []byte{}
+	return nil
 }
 
 func (s *Service) LoadItemsByNames(db store.Querier, userIDs []string, names []string, withContent bool) ([]*Item, error) {
@@ -110,6 +151,11 @@ func (s *Service) LoadItemsByNames(db store.Querier, userIDs []string, names []s
 	}
 	if len(ownedNames) > 0 {
 		if err := run(ownedNames, true); err != nil {
+			return nil, err
+		}
+	}
+	if withContent {
+		if err := s.hydrateItems(out); err != nil {
 			return nil, err
 		}
 	}
@@ -190,7 +236,15 @@ func (s *Service) LoadItemsByJopIDs(db store.Querier, userIDs []string, jopIDs [
 		}
 		out = append(out, it)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if withContent {
+		if err := s.hydrateItems(out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) LoadItemByJopID(db store.Querier, userID, jopID string) (*Item, error) {
@@ -604,6 +658,9 @@ func (s *Service) saveItemForUser(db store.Querier, userID string, item *Item, i
 		if item.MimeType == "" {
 			item.MimeType = "application/octet-stream"
 		}
+		if err := s.storeContent(item); err != nil {
+			return nil, err
+		}
 		_, err := db.Exec(`INSERT INTO items (id, name, mime_type, updated_time, created_time, content, content_size, jop_id, jop_parent_id, jop_share_id, jop_type, jop_encryption_applied, jop_updated_time, owner_id, content_storage_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			item.ID, item.Name, item.MimeType, item.UpdatedTime, item.CreatedTime, item.Content, item.ContentSize,
 			item.JopID, item.JopParentID, item.JopShareID, item.JopType, item.JopEncryptionApplied, item.JopUpdatedTime,
@@ -652,6 +709,9 @@ func (s *Service) saveItemForUserUpdate(db store.Querier, userID string, item *I
 	ownerID := item.OwnerID
 	if ownerID == "" {
 		ownerID = existing.OwnerID
+	}
+	if err := s.storeContent(item); err != nil {
+		return nil, err
 	}
 
 	_, err := db.Exec(`UPDATE items SET name = ?, mime_type = ?, updated_time = ?, content = ?, content_size = ?, jop_id = ?, jop_parent_id = ?, jop_share_id = ?, jop_type = ?, jop_encryption_applied = ?, jop_updated_time = ?, owner_id = ?, content_storage_id = ? WHERE id = ?`,
@@ -856,6 +916,30 @@ func (s *Service) DeleteItems(db store.Querier, ids []string, recordChanges bool
 	}
 	if err := deleteUserItemsByItemIDs(db, ids, recordChanges); err != nil {
 		return err
+	}
+	if s.Storage != nil {
+		rows, err := db.Query("SELECT id FROM items WHERE content_storage_id != ? AND id IN ("+store.Placeholders(len(ids))+")", append([]any{storage.DatabaseStorageID}, store.StringArgs(ids)...)...)
+		if err != nil {
+			return err
+		}
+		var externalIDs []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			externalIDs = append(externalIDs, id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, id := range externalIDs {
+			if err := s.Storage.Delete(id); err != nil && !errors.Is(err, storage.ErrNotFound) {
+				log.Printf("delete external content %s: %v", id, err)
+			}
+		}
 	}
 	if _, err := db.Exec("DELETE FROM item_resources WHERE item_id IN ("+store.Placeholders(len(ids))+")", store.StringArgs(ids)...); err != nil {
 		return err

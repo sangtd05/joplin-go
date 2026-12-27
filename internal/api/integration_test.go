@@ -24,7 +24,10 @@ var testHTTP *httptest.Server
 
 func TestMain(m *testing.M) {
 	os.Setenv("APP_ENV", "dev")
-	cfg := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatal(err)
+	}
 	dsn := os.Getenv("TEST_DSN")
 	if dsn == "" {
 		dsn = "joplin:joplin@tcp(127.0.0.1:3306)/joplin_test?charset=utf8mb4&collation=utf8mb4_unicode_ci&multiStatements=true"

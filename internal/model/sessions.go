@@ -79,6 +79,9 @@ func (s *Service) Authenticate(db store.Querier, emailOrApplicationID, password 
 	if isUUID(emailOrApplicationID) {
 		return s.AuthenticateApplication(db, emailOrApplicationID, password)
 	}
+	if s.Cfg.AuthMode == "opencloud" {
+		return s.OpenCloudAuth(db, emailOrApplicationID, password)
+	}
 	return s.AuthenticateUser(db, emailOrApplicationID, password)
 }
 

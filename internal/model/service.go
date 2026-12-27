@@ -12,12 +12,14 @@ import (
 	"time"
 
 	"joplin-go/internal/config"
+	"joplin-go/internal/storage"
 	"joplin-go/internal/store"
 )
 
 type Service struct {
-	DB  *sql.DB
-	Cfg *config.Config
+	DB      *sql.DB
+	Cfg     *config.Config
+	Storage storage.Driver
 }
 
 func New(db *sql.DB, cfg *config.Config) *Service {

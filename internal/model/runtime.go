@@ -6,7 +6,7 @@ import (
 )
 
 func (s *Service) BootstrapAdmin() error {
-	if s.Cfg.AdminPassword == "" {
+	if s.Cfg.AdminPassword == "" || s.Cfg.AuthMode == "opencloud" {
 		return nil
 	}
 	var count int
