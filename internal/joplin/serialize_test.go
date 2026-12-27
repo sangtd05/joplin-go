@@ -139,3 +139,47 @@ func TestLinkedResourceIds(t *testing.T) {
 		t.Fatalf("ids = %v, want %v", ids, want)
 	}
 }
+
+func TestRevisionRoundTrip(t *testing.T) {
+	input := strings.Join([]string{
+		"id: 0123456789abcdef0123456789abcdef",
+		"parent_id: ",
+		"item_id: fedcba0987654321fedcba0987654321",
+		"item_type: 1",
+		"item_updated_time: 2021-01-28T23:10:30.054Z",
+		"title_diff: []",
+		"body_diff: []",
+		"metadata_diff: {}",
+		"encryption_cipher_text: ",
+		"encryption_applied: 0",
+		"encryption_blob_encrypted: 0",
+		"share_id: ",
+		"master_key_id: ",
+		"created_time: 2021-01-28T23:10:30.054Z",
+		"updated_time: 2021-01-28T23:10:30.054Z",
+		"user_created_time: 2021-01-28T23:10:30.054Z",
+		"user_updated_time: 2021-01-28T23:10:30.054Z",
+		"is_locked: 0",
+		"type_: 13",
+	}, "\n")
+	got, err := UnserializeJoplinItem(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"created_time", "updated_time", "user_created_time", "user_updated_time"} {
+		if toInt64(got[k]) != 1611875430054 {
+			t.Fatalf("%s = %v", k, got[k])
+		}
+	}
+	out := SerializeJoplinItem(got)
+	if !strings.Contains(out, "updated_time: 2021-01-28T23:10:30.054Z") || !strings.Contains(out, "created_time: 2021-01-28T23:10:30.054Z") {
+		t.Fatalf("serialized revision missing timestamps:\n%s", out)
+	}
+	again, err := UnserializeJoplinItem(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if toInt64(again["updated_time"]) != 1611875430054 || toInt(again["type_"]) != 13 {
+		t.Fatalf("roundtrip = %v", again)
+	}
+}

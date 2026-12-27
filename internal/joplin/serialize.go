@@ -56,7 +56,8 @@ var joplinFieldNames = map[int][]string{
 	typeRevision: {
 		"id", "parent_id", "item_id", "item_type", "item_updated_time", "title_diff", "body_diff",
 		"metadata_diff", "encryption_cipher_text", "encryption_applied", "encryption_blob_encrypted",
-		"share_id", "master_key_id", "user_created_time", "user_updated_time", "user_data", "is_locked",
+		"share_id", "master_key_id", "created_time", "updated_time", "user_created_time",
+		"user_updated_time", "user_data", "is_locked",
 	},
 }
 

@@ -27,7 +27,17 @@ func (it *Item) ToJoplinItem() (map[string]any, error) {
 	item["share_id"] = it.JopShareID
 	item["type_"] = it.JopType
 	item["encryption_applied"] = it.JopEncryptionApplied
-	item["updated_time"] = it.JopUpdatedTime
+	updatedTime := it.JopUpdatedTime
+	if updatedTime == 0 && it.JopType == ModelTypeRevision {
+		updatedTime = toInt64(item["item_updated_time"])
+		if updatedTime == 0 {
+			updatedTime = toInt64(item["user_updated_time"])
+		}
+		if item["created_time"] == nil {
+			item["created_time"] = updatedTime
+		}
+	}
+	item["updated_time"] = updatedTime
 	if (it.JopType == ModelTypeNote || it.JopType == ModelTypeFolder) && item["deleted_time"] == nil {
 		item["deleted_time"] = 0
 	}
