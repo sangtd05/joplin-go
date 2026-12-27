@@ -47,11 +47,16 @@ Environment variables:
   `admin@localhost` is created with this password on startup
 - `API_EMAIL_LOGIN_ENABLED` (default `true`)
 - `LOCAL_AUTH_ENABLED` (default `true`)
-- `STORAGE_DRIVER` item content storage driver (default empty = database). Format:
-  `Type=Database`, `Type=Filesystem;Path=/var/lib/joplin`, or
-  `Type=S3;Bucket=...;Region=...;AccessKeyId=...;SecretAccessKeyId=...;Endpoint=...`
-  (`Endpoint` is optional for AWS; set it for S3-compatible services such as Cloudflare R2:
-  `Endpoint=https://<account>.r2.cloudflarestorage.com;Region=auto`).
+- `JOPLIN_STORAGE_TYPE` item content storage driver: `database` (default), `filesystem` or `s3`
+  (filesystem: `JOPLIN_STORAGE_PATH=/var/lib/joplin`; s3: `JOPLIN_S3_BUCKET`, `JOPLIN_S3_REGION`,
+  `JOPLIN_S3_ENDPOINT` optional for AWS, `JOPLIN_S3_ACCESS_KEY`, `JOPLIN_S3_SECRET_KEY`).
+  Example for OCI Object Storage S3 compatibility API:
+  `JOPLIN_STORAGE_TYPE=s3`, `JOPLIN_S3_BUCKET=joplin`, `JOPLIN_S3_REGION=eu-zurich-1`,
+  `JOPLIN_S3_ENDPOINT=https://<namespace>.compat.objectstorage.eu-zurich-1.oci.customer-oci.com`,
+  with a Customer Secret Key pair.
+- `STORAGE_DRIVER` legacy single-string form (default empty). When set, it wins over the split
+  variables above: `Type=Database`, `Type=Filesystem;Path=/var/lib/joplin`, or
+  `Type=S3;Bucket=...;Region=...;AccessKeyId=...;SecretAccessKeyId=...;Endpoint=...`.
 - `JOPLIN_AUTH_MODE` `local` (default) or `opencloud` (verify passwords against OpenCloud instead of local password hashes)
 - `OPENCLOUD_URL` internal OpenCloud base URL used when `JOPLIN_AUTH_MODE=opencloud` (for example `http://opencloud:9200`)
 - `OPENCLOUD_TLS_INSECURE` (default `false`) skip TLS verification when checking credentials against HTTPS OpenCloud with a self-signed cert

@@ -130,6 +130,44 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("OPENCLOUD_URL is required when JOPLIN_AUTH_MODE=opencloud")
 	}
 
+	storageDriver := envStr("STORAGE_DRIVER", "")
+	if storageDriver == "" {
+		switch strings.ToLower(envStr("JOPLIN_STORAGE_TYPE", "")) {
+		case "", "database":
+		case "filesystem", "fs":
+			path := envStr("JOPLIN_STORAGE_PATH", "")
+			if path == "" {
+				return nil, fmt.Errorf("JOPLIN_STORAGE_PATH is required when JOPLIN_STORAGE_TYPE=filesystem")
+			}
+			storageDriver = "Type=Filesystem;Path=" + path
+		case "s3":
+			bucket := envStr("JOPLIN_S3_BUCKET", "")
+			region := envStr("JOPLIN_S3_REGION", "")
+			endpoint := envStr("JOPLIN_S3_ENDPOINT", "")
+			accessKey := envStr("JOPLIN_S3_ACCESS_KEY", "")
+			secretKey := envStr("JOPLIN_S3_SECRET_KEY", "")
+			if bucket == "" {
+				return nil, fmt.Errorf("JOPLIN_S3_BUCKET is required when JOPLIN_STORAGE_TYPE=s3")
+			}
+			if region == "" && endpoint == "" {
+				return nil, fmt.Errorf("JOPLIN_S3_REGION or JOPLIN_S3_ENDPOINT is required when JOPLIN_STORAGE_TYPE=s3")
+			}
+			if accessKey == "" || secretKey == "" {
+				return nil, fmt.Errorf("JOPLIN_S3_ACCESS_KEY and JOPLIN_S3_SECRET_KEY are required when JOPLIN_STORAGE_TYPE=s3")
+			}
+			storageDriver = "Type=S3;Bucket=" + bucket
+			if region != "" {
+				storageDriver += ";Region=" + region
+			}
+			if endpoint != "" {
+				storageDriver += ";Endpoint=" + endpoint
+			}
+			storageDriver += ";AccessKeyId=" + accessKey + ";SecretAccessKeyId=" + secretKey
+		default:
+			return nil, fmt.Errorf("invalid JOPLIN_STORAGE_TYPE: %q (expected database, filesystem or s3)", envStr("JOPLIN_STORAGE_TYPE", ""))
+		}
+	}
+
 	var adminEmails []string
 	for _, e := range strings.Split(envStr("JOPLIN_ADMIN_EMAILS", ""), ",") {
 		e = strings.ToLower(strings.TrimSpace(e))
@@ -150,7 +188,7 @@ func Load() (*Config, error) {
 		DSN:               dsn,
 		MailerEnabled:     false,
 		AdminPassword:     envStr("DEFAULT_ADMIN_PASSWORD", ""),
-		StorageDriver:     envStr("STORAGE_DRIVER", ""),
+		StorageDriver:     storageDriver,
 		AuthMode:          authMode,
 		OpenCloudURL:      openCloudURL,
 		OpenCloudInsecure: envBool("OPENCLOUD_TLS_INSECURE", false),

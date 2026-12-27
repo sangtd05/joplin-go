@@ -63,6 +63,36 @@ func TestLoadErrors(t *testing.T) {
 	if !strings.HasPrefix(cfg.DSN, "joplin:pass@tcp(127.0.0.1:3306)/joplin?") {
 		t.Fatalf("dsn = %q", cfg.DSN)
 	}
+	t.Setenv("JOPLIN_STORAGE_TYPE", "s3")
+	t.Setenv("JOPLIN_S3_BUCKET", "joplin")
+	t.Setenv("JOPLIN_S3_REGION", "eu-zurich-1")
+	t.Setenv("JOPLIN_S3_ENDPOINT", "https://mynamespace.compat.objectstorage.eu-zurich-1.oci.customer-oci.com")
+	t.Setenv("JOPLIN_S3_ACCESS_KEY", "ak123")
+	t.Setenv("JOPLIN_S3_SECRET_KEY", "sk=456+/")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Type=S3;Bucket=joplin;Region=eu-zurich-1;Endpoint=https://mynamespace.compat.objectstorage.eu-zurich-1.oci.customer-oci.com;AccessKeyId=ak123;SecretAccessKeyId=sk=456+/"
+	if cfg.StorageDriver != want {
+		t.Fatalf("storage driver = %q", cfg.StorageDriver)
+	}
+	t.Setenv("JOPLIN_STORAGE_TYPE", "filesystem")
+	t.Setenv("JOPLIN_STORAGE_PATH", "/var/lib/joplin")
+	cfg, err = Load()
+	if err != nil || cfg.StorageDriver != "Type=Filesystem;Path=/var/lib/joplin" {
+		t.Fatalf("fs driver = %q err=%v", cfg.StorageDriver, err)
+	}
+	t.Setenv("JOPLIN_STORAGE_TYPE", "bogus")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for invalid storage type")
+	}
+	t.Setenv("JOPLIN_STORAGE_TYPE", "s3")
+	t.Setenv("JOPLIN_S3_ACCESS_KEY", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for missing s3 key")
+	}
+	t.Setenv("JOPLIN_STORAGE_TYPE", "database")
 	t.Setenv("JOPLIN_ADMIN_EMAILS", " Boss@Example.com , alice@example.com ")
 	cfg, err = Load()
 	if err != nil {
