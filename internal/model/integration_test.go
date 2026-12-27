@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"database/sql"
 	"log"
 	"os"
@@ -29,6 +30,18 @@ func TestMain(m *testing.M) {
 	if err := store.Migrate(db); err != nil {
 		log.Fatal(err)
 	}
+	lockConn, err := db.Conn(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	var gotLock sql.NullInt64
+	if err := lockConn.QueryRowContext(context.Background(), "SELECT GET_LOCK('joplin_test_suite', 120)").Scan(&gotLock); err != nil || gotLock.Int64 != 1 {
+		log.Fatalf("could not acquire test database lock: %v", err)
+	}
+	releaseLock := func() {
+		_, _ = lockConn.ExecContext(context.Background(), "SELECT RELEASE_LOCK('joplin_test_suite')")
+		lockConn.Close()
+	}
 	cfg := &config.Config{
 		Version:           "3.8.1",
 		Env:               "dev",
@@ -42,6 +55,7 @@ func TestMain(m *testing.M) {
 	testDB = db
 	testCfg = cfg
 	code := m.Run()
+	releaseLock()
 	os.Exit(code)
 }
 
