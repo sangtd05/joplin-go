@@ -21,7 +21,7 @@ func main() {
 	}
 	storageDriver, err := storage.Load(cfg.StorageDriver)
 	if err != nil {
-		log.Fatalf("storage: %v", err)
+		log.Fatalf("storage: invalid configuration")
 	}
 	db, err := store.Open(cfg.DSN)
 	if err != nil {
@@ -37,7 +37,7 @@ func main() {
 	svc := model.New(db, cfg)
 	svc.Storage = storageDriver
 	if err := svc.BootstrapAdmin(); err != nil {
-		log.Fatalf("bootstrap admin: %v", err)
+		log.Fatalf("bootstrap admin failed")
 	}
 	go svc.BackgroundTasks()
 

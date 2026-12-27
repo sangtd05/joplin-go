@@ -3,6 +3,7 @@ package joplin
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -96,7 +97,13 @@ func toInt64(v any) int64 {
 	return 0
 }
 
-func toInt(v any) int { return int(toInt64(v)) }
+func toInt(v any) int {
+	n := toInt64(v)
+	if n > math.MaxInt || n < math.MinInt {
+		return 0
+	}
+	return int(n)
+}
 
 func valueToString(v any) string {
 	switch t := v.(type) {

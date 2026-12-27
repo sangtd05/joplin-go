@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -76,7 +77,13 @@ var userApiInputFields = []string{
 	"is_external", "sso_auth_code", "sso_auth_code_expire_at",
 }
 
-func apiToInt(v any) int { return int(apiToInt64(v)) }
+func apiToInt(v any) int {
+	n := apiToInt64(v)
+	if n > math.MaxInt || n < math.MinInt {
+		return 0
+	}
+	return int(n)
+}
 
 func apiToInt64(v any) int64 {
 	switch t := v.(type) {
