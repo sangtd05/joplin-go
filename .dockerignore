@@ -1,0 +1,6 @@
+.git
+.github
+joplin-server
+*.log
+README.md
+SECURITY.md
