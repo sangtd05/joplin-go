@@ -58,7 +58,7 @@ Environment variables:
   variables above: `Type=Database`, `Type=Filesystem;Path=/var/lib/joplin`, or
   `Type=S3;Bucket=...;Region=...;AccessKeyId=...;SecretAccessKeyId=...;Endpoint=...`.
 - `JOPLIN_AUTH_MODE` `local` (default) or `opencloud` (verify passwords against OpenCloud instead of local password hashes)
-- `OPENCLOUD_URL` internal OpenCloud base URL used when `JOPLIN_AUTH_MODE=opencloud` (for example `http://opencloud:9200`)
+- `OPENCLOUD_URL` internal OpenCloud base URL used when `JOPLIN_AUTH_MODE=opencloud` (for example `https://opencloud:9200`; note OpenCloud serves HTTPS on 9200, set `OPENCLOUD_TLS_INSECURE=true` for its self-signed internal cert)
 - `OPENCLOUD_TLS_INSECURE` (default `false`) skip TLS verification when checking credentials against HTTPS OpenCloud with a self-signed cert
 - `JOPLIN_ADMIN_EMAILS` comma separated usernames/emails that should get admin rights when auto-provisioned in opencloud mode
 
@@ -113,7 +113,8 @@ Compose service (`docker-compose.yml`), on the `opencloud-net` network without p
       JOPLIN_DB: ${JOPLIN_DB}
       STORAGE_DRIVER: ${JOPLIN_STORAGE_DRIVER:-}
       JOPLIN_AUTH_MODE: opencloud
-      OPENCLOUD_URL: http://opencloud:9200
+      OPENCLOUD_URL: https://opencloud:9200
+      OPENCLOUD_TLS_INSECURE: "true"
       JOPLIN_ADMIN_EMAILS: ${JOPLIN_ADMIN_EMAILS:-}
       APP_BASE_URL: ${OC_URL}/joplin
     networks:
