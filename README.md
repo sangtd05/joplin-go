@@ -1,6 +1,6 @@
-# Joplin Server (Go + MySQL)
+# Joplin Server (Go)
 
-A rewrite of the Joplin Server backend in Go, using MySQL instead of PostgreSQL/SQLite.
+A rewrite of the Joplin Server backend in Go, supporting MySQL/MariaDB, PostgreSQL and SQLite.
 It implements the Joplin sync protocol (API v1) so that official Joplin clients (desktop,
 mobile, CLI) can sync against it, plus user management and notebook sharing.
 
@@ -12,7 +12,7 @@ Reference source used for the rewrite: `../joplin/packages/server` (upstream Jop
 cmd/joplin-server/        entry point: config, DB, routers, background tasks
 internal/config/          environment configuration
 internal/apperr/          API error type, HTTP helpers, error codes
-internal/store/           MySQL connection, embedded schema, transactions, Migrate
+internal/store/           database drivers (mysql, postgres, sqlite), schemas, SQL rewriting, transactions, Migrate
 internal/joplin/          Joplin item serialization/unserialization, link extraction
 internal/storage/         item content storage drivers: database, filesystem, S3
 internal/model/           domain logic: users, sessions, items, shares, changes, locks, kv
@@ -23,7 +23,10 @@ internal/contentutil/     safe content headers for untrusted resources (MIME all
 ## Requirements
 
 - Go 1.22+
-- MySQL 8.x (or MariaDB 11+) with a database and a user that has full rights on it
+- One of:
+  - MySQL 8.x (or MariaDB 11+) with a database and a user that has full rights on it
+  - PostgreSQL 14+ with a database and a user that has full rights on it
+  - SQLite (embedded, no server; the database file path and its directory must be writable)
 
 ## Configuration
 
@@ -33,11 +36,21 @@ Environment variables:
 - `APP_BASE_URL` (default `http://localhost:<port>`)
 - `APP_NAME` (default `Joplin Server`)
 - `APP_ENV` (`prod` by default, `dev` enables `POST /api/debug` and root deletion)
-- `JOPLIN_DB` MySQL URL, same style as the other OpenCloud apps, for example
-  `mysql://ocrss:pass@ocrss-mysql-dev:3306/joplin`. Takes priority over the two options below.
-- `JOPLIN_DB_DSN` full MySQL DSN, for example
-  `joplin:joplin@tcp(127.0.0.1:3306)/joplin?charset=utf8mb4&collation=utf8mb4_unicode_ci&multiStatements=true`
-  If not set, the DSN is built from:
+- `JOPLIN_DB` database URL, same style as the other OpenCloud apps. The scheme selects the backend:
+  - `mysql://user:pass@host:3306/joplin` (default port 3306), for example
+    `mysql://joplin:secret@db.example.com:3306/joplin`
+  - `postgres://user:pass@host:5432/joplin` or `postgresql://...`, for example
+    `postgres://joplin:secret@db.example.com:5432/joplin?sslmode=disable`
+  - `sqlite:///var/lib/joplin/joplin.db` (absolute path), `sqlite://data/joplin.db` (relative path)
+    or `sqlite:joplin.db`; `:memory:` is also accepted.
+  Takes priority over the two options below.
+- `JOPLIN_DB_DRIVER` database driver when `JOPLIN_DB_DSN` is used: `mysql` (default), `postgres` or `sqlite`.
+  A `JOPLIN_DB_DSN` value that is a full `mysql://`, `postgres://`, `postgresql://` or `sqlite:` URL
+  also selects the driver from its scheme.
+- `JOPLIN_DB_DSN` raw driver DSN. MySQL example:
+  `joplin:joplin@tcp(127.0.0.1:3306)/joplin?charset=utf8mb4&collation=utf8mb4_unicode_ci&multiStatements=true`;
+  with `JOPLIN_DB_DRIVER=postgres` any pgx DSN or URL works; with `JOPLIN_DB_DRIVER=sqlite` a file path works.
+  If not set, the MySQL DSN is built from:
   - `MYSQL_HOST` (default `127.0.0.1`)
   - `MYSQL_PORT` (default `3306`)
   - `MYSQL_USER` (default `joplin`)
@@ -62,12 +75,16 @@ Environment variables:
 - `OPENCLOUD_TLS_INSECURE` (default `false`) skip TLS verification when checking credentials against HTTPS OpenCloud with a self-signed cert
 - `JOPLIN_ADMIN_EMAILS` comma separated usernames/emails that should get admin rights when auto-provisioned in opencloud mode
 
-The schema (`internal/store/schema.sql`) is embedded and created automatically at startup.
+The schema is embedded per backend (`internal/store/schema_mysql.sql`,
+`internal/store/schema_postgres.sql`, `internal/store/schema_sqlite.sql`) and created automatically
+at startup. SQLite enables WAL and a 5 second busy timeout and limits the pool to one connection;
+run a single joplin-go instance per SQLite database file. Schema auto-creation does not migrate
+data between backends; switching backends requires a fresh database.
 
 ## Content storage
 
-By default item content (note JSON and resource blobs) is stored in the MySQL `items.content`
-column. With `STORAGE_DRIVER` set to Filesystem or S3, new and updated items are written to the
+By default item content (note JSON and resource blobs) is stored in the `items.content`
+column of the configured database. With `STORAGE_DRIVER` set to Filesystem or S3, new and updated items are written to the
 external driver instead, keyed by the internal item UUID; the database keeps only metadata
 (`content_storage_id = 2`, `content_size`, empty `content`). Existing rows with
 `content_storage_id = 1` stay readable from the database, so you can switch drivers without
@@ -158,26 +175,38 @@ docker run -d --name joplin-server -p 22300:22300 \
   ghcr.io/sangtd05/joplin-go:latest
 ```
 
-CI runs `go vet` and `go test` against a MySQL service container on pushes and pull
-requests; CodeQL analyses Go on pushes, pull requests and weekly; Dependabot updates
+CI runs `go vet`, `go test` against MySQL, PostgreSQL and SQLite, and `go build` on pushes and
+pull requests; CodeQL analyses Go on pushes, pull requests and weekly; Dependabot updates
 Go modules, GitHub Actions and Docker base images.
 
 ## Tests
 
-Tests use a real MySQL database. Create it once and grant access to the test user:
+Tests use a real database selected by `TEST_DB`:
+
+```sh
+TEST_DB='mysql://joplin:joplin@127.0.0.1:3306/joplin_test' go test ./...
+TEST_DB='postgres://joplin:joplin@127.0.0.1:5432/joplin_test?sslmode=disable' go test ./...
+TEST_DB='sqlite:///tmp/joplin_test.db' go test ./...
+```
+
+Without `TEST_DB` tests default to the local MySQL database
+`joplin:joplin@tcp(127.0.0.1:3306)/joplin_test`; a raw MySQL DSN can still be passed with the legacy
+`TEST_DSN` variable. For MySQL create the database once and grant access to the test user:
 
 ```sql
 CREATE DATABASE joplin_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 GRANT ALL PRIVILEGES ON joplin_test.* TO 'joplin'@'%';
 ```
 
-Run:
+For PostgreSQL create a `joplin_test` database owned by the test user, for example:
 
 ```sh
-go test ./...
+podman run -d --name joplin-pg -p 5433:5432 -e POSTGRES_USER=joplin -e POSTGRES_PASSWORD=joplin -e POSTGRES_DB=joplin_test postgres:17-alpine
 ```
 
-Override the test database with `TEST_DSN` if needed. The S3 driver test runs when
+SQLite tests create a temporary database file per test process and remove it afterwards.
+
+The S3 driver test runs when
 `TEST_S3_ENDPOINT`, `TEST_S3_ACCESS_KEY`, `TEST_S3_SECRET_KEY` (and optionally `TEST_S3_REGION`,
 `TEST_S3_BUCKET`) are set, against any S3-compatible endpoint such as MinIO, Moto or R2:
 

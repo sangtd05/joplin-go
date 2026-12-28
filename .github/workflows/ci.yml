@@ -27,6 +27,19 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: joplin
+          POSTGRES_PASSWORD: joplin
+          POSTGRES_DB: joplin_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U joplin -d joplin_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -34,7 +47,16 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: go vet ./...
-      - run: go test ./...
+      - name: test mysql
+        run: go test ./...
         env:
-          TEST_DSN: joplin:joplin@tcp(127.0.0.1:3306)/joplin_test?charset=utf8mb4&collation=utf8mb4_unicode_ci&multiStatements=true
+          TEST_DB: mysql://joplin:joplin@127.0.0.1:3306/joplin_test
+      - name: test postgres
+        run: go test ./...
+        env:
+          TEST_DB: postgres://joplin:joplin@127.0.0.1:5432/joplin_test?sslmode=disable
+      - name: test sqlite
+        run: go test ./...
+        env:
+          TEST_DB: sqlite:///tmp/joplin_test.db
       - run: go build -o /tmp/joplin-server ./cmd/joplin-server

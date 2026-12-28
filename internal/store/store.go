@@ -6,12 +6,16 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	_ "github.com/go-sql-driver/mysql"
 )
 
-//go:embed schema.sql
-var schemaSQL string
+//go:embed schema_mysql.sql
+var schemaMySQL string
+
+//go:embed schema_postgres.sql
+var schemaPostgres string
+
+//go:embed schema_sqlite.sql
+var schemaSQLite string
 
 type Querier interface {
 	Exec(query string, args ...any) (sql.Result, error)
@@ -19,10 +23,42 @@ type Querier interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-func Open(dsn string) (*sql.DB, error) {
-	db, err := sql.Open("mysql", dsn)
+type Dialect string
+
+const (
+	MySQL    Dialect = "mysql"
+	Postgres Dialect = "postgres"
+	SQLite   Dialect = "sqlite"
+)
+
+func ParseDialect(name string) (Dialect, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "", "mysql", "mariadb":
+		return MySQL, nil
+	case "postgres", "postgresql", "pg":
+		return Postgres, nil
+	case "sqlite", "sqlite3":
+		return SQLite, nil
+	}
+	return "", fmt.Errorf("unsupported database driver: %q", name)
+}
+
+func Open(driverName, dsn string) (*sql.DB, error) {
+	d, err := ParseDialect(driverName)
 	if err != nil {
 		return nil, err
+	}
+	if d == SQLite {
+		dsn = normalizeSQLiteDSN(dsn)
+	}
+	db, err := sql.Open("joplin-"+string(d), dsn)
+	if err != nil {
+		return nil, err
+	}
+	if d == SQLite {
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+		return db, nil
 	}
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(10)
@@ -30,9 +66,58 @@ func Open(dsn string) (*sql.DB, error) {
 	return db, nil
 }
 
-func Migrate(db *sql.DB) error {
-	_, err := db.Exec(schemaSQL)
-	return err
+func normalizeSQLiteDSN(dsn string) string {
+	if dsn == "" || dsn == ":memory:" {
+		dsn = "file::memory:"
+	}
+	if !strings.HasPrefix(dsn, "file:") {
+		dsn = "file:" + dsn
+	}
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	if !strings.Contains(dsn, "_pragma=busy_timeout") {
+		dsn += sep + "_pragma=busy_timeout(5000)"
+		sep = "&"
+	}
+	if !strings.Contains(dsn, "_pragma=journal_mode") && !strings.Contains(dsn, ":memory:") {
+		dsn += sep + "_pragma=journal_mode(WAL)"
+	}
+	return dsn
+}
+
+func Migrate(db *sql.DB, driverName string) error {
+	d, err := ParseDialect(driverName)
+	if err != nil {
+		return err
+	}
+	var schema string
+	switch d {
+	case MySQL:
+		schema = schemaMySQL
+	case Postgres:
+		schema = schemaPostgres
+	case SQLite:
+		schema = schemaSQLite
+	}
+	for _, stmt := range splitStatements(schema) {
+		if _, err := db.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+	}
+	return nil
+}
+
+func splitStatements(schema string) []string {
+	var out []string
+	for _, part := range strings.Split(schema, ";") {
+		stmt := strings.TrimSpace(part)
+		if stmt != "" {
+			out = append(out, stmt)
+		}
+	}
+	return out
 }
 
 func Wait(db *sql.DB, timeout time.Duration) error {
@@ -86,5 +171,9 @@ func IsUniqueErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	return strings.Contains(err.Error(), "Error 1062") || strings.Contains(err.Error(), "Duplicate entry")
+	msg := err.Error()
+	return strings.Contains(msg, "Error 1062") ||
+		strings.Contains(msg, "Duplicate entry") ||
+		strings.Contains(msg, "duplicate key value violates unique constraint") ||
+		strings.Contains(msg, "UNIQUE constraint failed")
 }

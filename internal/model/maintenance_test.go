@@ -91,8 +91,8 @@ func TestProcessOrphanedItemsDB(t *testing.T) {
 	insertRawItem := func(id, name, ownerID string, size int64) {
 		t.Helper()
 		now := nowMs()
-		if _, err := testDB.Exec("INSERT INTO items (id, name, mime_type, updated_time, created_time, content, content_size, jop_id, jop_parent_id, jop_share_id, jop_type, jop_encryption_applied, jop_updated_time, owner_id, content_storage_id) VALUES (?, ?, 'text/markdown', ?, ?, '', ?, ?, '', '', 1, 0, ?, ?, 1)",
-			id, name, now, now, size, strings.TrimSuffix(name, ".md"), now, ownerID); err != nil {
+		if _, err := testDB.Exec("INSERT INTO items (id, name, mime_type, updated_time, created_time, content, content_size, jop_id, jop_parent_id, jop_share_id, jop_type, jop_encryption_applied, jop_updated_time, owner_id, content_storage_id) VALUES (?, ?, 'text/markdown', ?, ?, ?, ?, ?, '', '', 1, 0, ?, ?, 1)",
+			id, name, now, now, []byte{}, size, strings.TrimSuffix(name, ".md"), now, ownerID); err != nil {
 			t.Fatal(err)
 		}
 	}

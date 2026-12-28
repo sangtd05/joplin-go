@@ -41,6 +41,81 @@ func TestDSNFromMySQLURL(t *testing.T) {
 	}
 }
 
+func TestDSNFromURL(t *testing.T) {
+	mysqlURL := "mysql://u:pw123@db.example.com/joplin_test"
+	driver, dsn, err := DSNFromURL(mysqlURL)
+	if err != nil || driver != "mysql" || !strings.Contains(dsn, "u:pw123@tcp(db.example.com:3306)/joplin_test?") {
+		t.Fatalf("mysql driver=%q dsn=%q err=%v", driver, dsn, err)
+	}
+
+	pgURL := "postgres://u:pw123@db.example.com:5432/joplin_test?sslmode=disable"
+	driver, dsn, err = DSNFromURL(pgURL)
+	if err != nil || driver != "postgres" || dsn != pgURL {
+		t.Fatalf("postgres driver=%q dsn=%q err=%v", driver, dsn, err)
+	}
+
+	for in, want := range map[string]string{
+		"sqlite:///var/lib/joplin/joplin.db":       "/var/lib/joplin/joplin.db",
+		"sqlite://relative/path.db":                "relative/path.db",
+		"sqlite:data/joplin.db":                    "data/joplin.db",
+		"sqlite::memory:":                          ":memory:",
+		"sqlite:///tmp/joplin.db?cache=shared":     "/tmp/joplin.db?cache=shared",
+		"sqlite3:///tmp/joplin.db?busy_timeout=10": "/tmp/joplin.db?busy_timeout=10",
+	} {
+		driver, dsn, err := DSNFromURL(in)
+		if err != nil || driver != "sqlite" || dsn != want {
+			t.Fatalf("%s: driver=%q dsn=%q err=%v", in, driver, dsn, err)
+		}
+	}
+
+	for _, bad := range []string{
+		"postgres://h/db",
+		"postgres://u:pw123@h/",
+		"postgres://:pw123@h/db",
+		"sqlite://",
+		"sqlite:",
+		"mongodb://u:pw123@h/db",
+	} {
+		if _, _, err := DSNFromURL(bad); err == nil {
+			t.Fatalf("expected error for %q", bad)
+		}
+	}
+}
+
+func TestLoadDatabaseEnvs(t *testing.T) {
+	t.Setenv("JOPLIN_DB", "postgres://u:pw123@db.example.com:5432/joplin")
+	cfg, err := Load()
+	if err != nil || cfg.DBDriver != "postgres" || cfg.DSN != "postgres://u:pw123@db.example.com:5432/joplin" {
+		t.Fatalf("pg cfg=%+v err=%v", cfg, err)
+	}
+
+	t.Setenv("JOPLIN_DB", "sqlite:///var/lib/joplin/joplin.db")
+	cfg, err = Load()
+	if err != nil || cfg.DBDriver != "sqlite" || cfg.DSN != "/var/lib/joplin/joplin.db" {
+		t.Fatalf("sqlite cfg=%+v err=%v", cfg, err)
+	}
+
+	t.Setenv("JOPLIN_DB", "")
+	t.Setenv("JOPLIN_DB_DRIVER", "sqlite")
+	t.Setenv("JOPLIN_DB_DSN", "/var/lib/joplin/joplin.db")
+	cfg, err = Load()
+	if err != nil || cfg.DBDriver != "sqlite" || cfg.DSN != "/var/lib/joplin/joplin.db" {
+		t.Fatalf("driver+dsn cfg=%+v err=%v", cfg, err)
+	}
+
+	t.Setenv("JOPLIN_DB_DRIVER", "bogus")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for invalid driver")
+	}
+
+	t.Setenv("JOPLIN_DB_DRIVER", "")
+	t.Setenv("JOPLIN_DB_DSN", "postgres://u:pw123@db.example.com:5432/joplin")
+	cfg, err = Load()
+	if err != nil || cfg.DBDriver != "postgres" || cfg.DSN != "postgres://u:pw123@db.example.com:5432/joplin" {
+		t.Fatalf("dsn url cfg=%+v err=%v", cfg, err)
+	}
+}
+
 func TestLoadErrors(t *testing.T) {
 	t.Setenv("JOPLIN_AUTH_MODE", "bogus")
 	if _, err := Load(); err == nil {

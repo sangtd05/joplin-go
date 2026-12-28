@@ -17,6 +17,7 @@ type Config struct {
 	EmailLoginEnabled bool
 	LocalAuthEnabled  bool
 	ItemSizeHardLimit int64
+	DBDriver          string
 	DSN               string
 	MailerEnabled     bool
 	AdminPassword     string
@@ -97,20 +98,120 @@ func DSNFromMySQLURL(raw string) (string, error) {
 	return fmt.Sprintf("%s:%s@tcp(%s)/%s?%s", u.User.Username(), pass, host, name, q.Encode()), nil
 }
 
+func normalizeDBDriver(name string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "", "mysql", "mariadb":
+		return "mysql", nil
+	case "postgres", "postgresql", "pg":
+		return "postgres", nil
+	case "sqlite", "sqlite3":
+		return "sqlite", nil
+	}
+	return "", fmt.Errorf("unsupported database driver: %q (expected mysql, postgres or sqlite)", name)
+}
+
+// DSNFromURL parses a database URL for mysql, postgres or sqlite and returns the
+// normalized driver name and the DSN expected by that driver.
+func DSNFromURL(raw string) (string, string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid database URL: %w", err)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "mysql":
+		dsn, err := DSNFromMySQLURL(raw)
+		if err != nil {
+			return "", "", err
+		}
+		return "mysql", dsn, nil
+	case "postgres", "postgresql":
+		if u.Host == "" {
+			return "", "", fmt.Errorf("database URL must contain a host")
+		}
+		if u.User == nil || u.User.Username() == "" {
+			return "", "", fmt.Errorf("database URL must contain a user")
+		}
+		if strings.TrimPrefix(u.Path, "/") == "" {
+			return "", "", fmt.Errorf("database URL must contain a database name")
+		}
+		return "postgres", raw, nil
+	case "sqlite", "sqlite3":
+		dsn, err := sqliteDSNFromURL(raw, u)
+		if err != nil {
+			return "", "", err
+		}
+		return "sqlite", dsn, nil
+	}
+	return "", "", fmt.Errorf("unsupported database URL scheme: %q", u.Scheme)
+}
+
+func sqliteDSNFromURL(raw string, u *url.URL) (string, error) {
+	rest := raw[len(u.Scheme)+1:]
+	if idx := strings.IndexByte(rest, '?'); idx >= 0 {
+		rest = rest[:idx]
+	}
+	var path string
+	switch {
+	case strings.HasPrefix(rest, "//"):
+		path = rest[2:]
+	default:
+		path = rest
+	}
+	if path == "" {
+		return "", fmt.Errorf("sqlite database URL must contain a path")
+	}
+	if path == "/:memory:" {
+		path = ":memory:"
+	}
+	q := u.Query()
+	if enc := q.Encode(); enc != "" {
+		return path + "?" + enc, nil
+	}
+	return path, nil
+}
+
+func hasDatabaseURLScheme(s string) bool {
+	lower := strings.ToLower(s)
+	for _, p := range []string{"mysql://", "postgres://", "postgresql://", "sqlite:", "sqlite3:"} {
+		if strings.HasPrefix(lower, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func Load() (*Config, error) {
 	port := envInt("APP_PORT", 22300)
 	baseURL := strings.TrimRight(envStr("APP_BASE_URL", fmt.Sprintf("http://localhost:%d", port)), "/")
 
+	dbDriver := "mysql"
 	dsn := ""
 	if dbURL := envStr("JOPLIN_DB", ""); dbURL != "" {
 		var err error
-		dsn, err = DSNFromMySQLURL(dbURL)
+		dbDriver, dsn, err = DSNFromURL(dbURL)
 		if err != nil {
 			return nil, err
 		}
 	}
 	if dsn == "" {
-		dsn = envStr("JOPLIN_DB_DSN", "")
+		if v := envStr("JOPLIN_DB_DRIVER", ""); v != "" {
+			d, err := normalizeDBDriver(v)
+			if err != nil {
+				return nil, err
+			}
+			dbDriver = d
+		}
+		if raw := envStr("JOPLIN_DB_DSN", ""); raw != "" {
+			if hasDatabaseURLScheme(raw) {
+				d, parsed, err := DSNFromURL(raw)
+				if err != nil {
+					return nil, err
+				}
+				dbDriver, dsn = d, parsed
+			} else {
+				dsn = raw
+			}
+		}
 	}
 	if dsn == "" {
 		host := envStr("MYSQL_HOST", "127.0.0.1")
@@ -185,6 +286,7 @@ func Load() (*Config, error) {
 		EmailLoginEnabled: envBool("API_EMAIL_LOGIN_ENABLED", true),
 		LocalAuthEnabled:  envBool("LOCAL_AUTH_ENABLED", true),
 		ItemSizeHardLimit: 250000000,
+		DBDriver:          dbDriver,
 		DSN:               dsn,
 		MailerEnabled:     false,
 		AdminPassword:     envStr("DEFAULT_ADMIN_PASSWORD", ""),

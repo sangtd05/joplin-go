@@ -23,14 +23,14 @@ func main() {
 	if err != nil {
 		log.Fatalf("storage: invalid configuration")
 	}
-	db, err := store.Open(cfg.DSN)
+	db, err := store.Open(cfg.DBDriver, cfg.DSN)
 	if err != nil {
 		log.Fatalf("open database: %v", err)
 	}
 	if err := store.Wait(db, 60*time.Second); err != nil {
 		log.Fatalf("%v", err)
 	}
-	if err := store.Migrate(db); err != nil {
+	if err := store.Migrate(db, cfg.DBDriver); err != nil {
 		log.Fatalf("migrate database: %v", err)
 	}
 

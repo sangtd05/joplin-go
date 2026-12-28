@@ -2,8 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,11 +12,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"joplin-go/internal/config"
 	"joplin-go/internal/model"
-	"joplin-go/internal/store"
+	"joplin-go/internal/testdb"
 )
 
 var testServer *model.Service
@@ -31,39 +28,18 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		log.Fatal(err)
 	}
-	dsn := os.Getenv("TEST_DSN")
-	if dsn == "" {
-		dsn = "joplin:joplin@tcp(127.0.0.1:3306)/joplin_test?charset=utf8mb4&collation=utf8mb4_unicode_ci&multiStatements=true"
-	}
-	db, err := store.Open(dsn)
+	h, err := testdb.Open()
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := store.Wait(db, 20*time.Second); err != nil {
-		log.Fatal(err)
-	}
-	if err := store.Migrate(db); err != nil {
-		log.Fatal(err)
-	}
-	lockConn, err := db.Conn(context.Background())
-	if err != nil {
-		log.Fatal(err)
-	}
-	var gotLock sql.NullInt64
-	if err := lockConn.QueryRowContext(context.Background(), "SELECT GET_LOCK('joplin_test_suite', 120)").Scan(&gotLock); err != nil || gotLock.Int64 != 1 {
-		log.Fatalf("could not acquire test database lock: %v", err)
-	}
-	releaseLock := func() {
-		_, _ = lockConn.ExecContext(context.Background(), "SELECT RELEASE_LOCK('joplin_test_suite')")
-		lockConn.Close()
-	}
-	cfg.DSN = dsn
-	testServer = model.New(db, cfg)
+	cfg.DSN = h.DSN
+	cfg.DBDriver = h.Driver
+	testServer = model.New(h.DB, cfg)
 	testAPI = newAPI(testServer)
 	testHTTP = httptest.NewServer(testAPI.setupRoutes())
 	code := m.Run()
 	testHTTP.Close()
-	releaseLock()
+	h.Close()
 	os.Exit(code)
 }
 
