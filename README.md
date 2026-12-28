@@ -262,3 +262,7 @@ Behavior matched with upstream:
 - SAML, LDAP, TOTP MFA and recovery codes
 - Transcribe proxy, notifications, tasks, user deletion workflow, API clients
 - Rate limiters for signup, password reset and account brute force endpoints (not implemented endpoints)
+
+## License
+
+Apache-2.0. See `LICENSE`.
